@@ -10,6 +10,8 @@ class ModelTypeEnum(str, Enum):
     KNN = "KNN"
     DECISION_TREE = "DecisionTree"
     NAIVE_BAYES = "NaiveBayes"
+    STACKING = "Stacking"
+    STACKING_GPU = "StackingGPU"
 
 
 class EventPrefixEnum(str, Enum):

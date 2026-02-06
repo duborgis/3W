@@ -5,11 +5,15 @@ from typing import Any, Optional
 from pydantic import BaseModel
 
 from .models.mlp import MLP
+from .models.sklearn_models import SklearnModels
+from .models.stacking_models import StackingModels
+from .models.stacking_gpu_models import StackingGPUModels
 from tqdm.auto import tqdm
 
 from .assessment.model_assess import ModelAssessment
 from .core.base_assessment import ModelAssessmentConfig
 from .core.base_dataset import ParquetDatasetConfig
+from .core.base_label_transform import BinarizeLabelConfig
 from .core.base_preprocessing import (
     ImputeMissingConfig,
     NormalizeConfig,
@@ -37,6 +41,7 @@ from .preprocessing._data_processing import (
     RenameColumns,
     Windowing,
 )
+from .preprocessing.label_transform import BinarizeLabel
 from .trainer.trainer import ModelTrainer, TrainerConfig
 
 logging.basicConfig(level=logging.INFO, format="[%(levelname)s] %(message)s")
@@ -104,6 +109,8 @@ class Pipeline:
                 self.step_preprocessing.append(RenameColumns(config))
             elif isinstance(config, WindowingConfig):
                 self.step_preprocessing.append(Windowing(config))
+            elif isinstance(config, BinarizeLabelConfig):
+                self.step_preprocessing.append(BinarizeLabel(config))
             # Feature Extraction
             elif isinstance(config, StatisticalConfig):
                 self.step_feat_extraction.append(ExtractStatisticalFeatures(config))
@@ -289,7 +296,7 @@ class Pipeline:
         """
         # Train the model if training step exists
         if self.step_model_training:
-            if not isinstance(self.step_model_training.model, (MLP, SklearnModels)):
+            if not isinstance(self.step_model_training.model, (MLP, SklearnModels, StackingModels, StackingGPUModels)):
                 raise NotImplementedError("Model not implemented yet.")
 
             if self.step_data_loader is None:
@@ -376,6 +383,22 @@ class Pipeline:
         # Create a copy of the batch to avoid modifying the original
         batch_processed = {}
         batch_processed.update({key: value for key, value in list(batch.items())})
+        
+        # Check if BinarizeLabel exists in preprocessing steps
+        binarize_step = next((s for s in self.step_preprocessing if s.__class__.__name__ == "BinarizeLabel"), None)
+        
+        # If BinarizeLabel exists, apply it to all labels FIRST before any other processing
+        if binarize_step is not None:
+            target_column = self.step_data_loader.config.target_column
+            binarized_labels = []
+            for file_labels in batch["labels"][target_column]:
+                binarized = binarize_step.binarize_labels(file_labels)
+                binarized_labels.append(binarized)
+            # Keep the dict structure
+            batch_processed["labels"] = {target_column: binarized_labels}
+            # Update batch to use binarized labels
+            batch = batch_processed.copy()
+            import logging
 
         # Progress bar for preprocessing steps
         for step in tqdm(
@@ -385,6 +408,10 @@ class Pipeline:
             unit="step",
             colour="#a7c957",
         ):
+            # Skip BinarizeLabel since we already applied it
+            if step.__class__.__name__ == "BinarizeLabel":
+                continue
+                
             keys = list(batch["signals"].keys())
             target_column = self.step_data_loader.config.target_column
 
@@ -419,9 +446,8 @@ class Pipeline:
                 # Store processed data as dictionary for this file
                 new_signals[idx_data_file] = processed_df.to_dict()
 
-                if not step.__class__.__name__ == "Windowing":
-                    new_labels.append(file_labels)
-                else:
+                # Handle label processing based on step type
+                if step.__class__.__name__ == "Windowing":
                     labels_series = pd.Series(file_labels)
                     label_step_config = step.config.copy()
                     label_step_config.window = "boxcar"
@@ -432,6 +458,8 @@ class Pipeline:
                     windowed_label.drop(columns=["win"], inplace=True)
 
                     new_labels.append(windowed_label.mode(axis=1)[0].values)
+                else:
+                    new_labels.append(file_labels)
 
             # Update batch with processed signals and labels
             batch_processed["signals"] = new_signals

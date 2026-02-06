@@ -16,6 +16,8 @@ from ..core.base_model_trainer import ModelTrainerConfig
 from ..core.enums import OptimizersEnum, CriterionEnum, TaskType
 from ..models.mlp import MLPConfig, MLP
 from ..models.sklearn_models import SklearnModelsConfig, SklearnModels
+from ..models.stacking_models import StackingModelsConfig, StackingModels
+from ..models.stacking_gpu_models import StackingGPUModelsConfig, StackingGPUModels
 from ..utils import ModelRecorder
 from torch.utils.data import TensorDataset
 from ..assessment.model_assess import ModelAssessment, ModelAssessmentConfig
@@ -36,7 +38,7 @@ class TrainerConfig(ModelTrainerConfig):
         seed (int): Random seed for reproducibility across training runs.
         learning_rate (float): The learning rate for the optimizer.
             Must be greater than 0.
-        config_model (MLPConfig | SklearnModelsConfig): Configuration object
+        config_model (MLPConfig | SklearnModelsConfig | StackingModelsConfig | StackingGPUModelsConfig): Configuration object
             for the specific model type to be trained.
         criterion (str, optional): Loss function to use during training.
             Options: "cross_entropy", "binary_cross_entropy", "mse", "mae".
@@ -77,7 +79,7 @@ class TrainerConfig(ModelTrainerConfig):
     epochs: int
     seed: int
     learning_rate: float
-    config_model: MLPConfig | SklearnModelsConfig
+    config_model: MLPConfig | SklearnModelsConfig | StackingModelsConfig | StackingGPUModelsConfig
     criterion: str = "cross_entropy"
     optimizer: str = "adam"
     device: str = "cuda" if torch.cuda.is_available() else "cpu"
@@ -242,7 +244,7 @@ class ModelTrainer(BaseStep):
         config (TrainerConfig): The training configuration.
         lr (float): Learning rate from configuration.
         device (str): Computing device ('cpu' or 'cuda').
-        model (MLP | SklearnModels): The instantiated model to train.
+        model (MLP | SklearnModels | StackingModels | StackingGPUModels): The instantiated model to train.
         optimizer (torch.optim.Optimizer | None): PyTorch optimizer (None for sklearn models).
         criterion (Callable | None): Loss function (None for sklearn models).
         cross_validation (bool | None): Whether cross-validation is enabled.
@@ -425,16 +427,16 @@ class ModelTrainer(BaseStep):
         return data
 
     def _get_model(
-        self, config_model: MLPConfig | SklearnModelsConfig
-    ) -> MLP | SklearnModels:
+        self, config_model: MLPConfig | SklearnModelsConfig | StackingModelsConfig | StackingGPUModelsConfig
+    ) -> MLP | SklearnModels | StackingModels | StackingGPUModels:
         """Instantiate the appropriate model based on the configuration.
 
         Args:
-            config_model (MLPConfig | SklearnModelsConfig): Model configuration
+            config_model (MLPConfig | SklearnModelsConfig | StackingModelsConfig | StackingGPUModelsConfig): Model configuration
                 object that determines which type of model to create.
 
         Returns:
-            MLP | SklearnModels: The instantiated model, moved to the appropriate
+            MLP | SklearnModels | StackingModels | StackingGPUModels: The instantiated model, moved to the appropriate
                 device if it's a PyTorch model.
 
         Raises:
@@ -445,6 +447,10 @@ class ModelTrainer(BaseStep):
                 return MLP(config_model).to(self.device)
             case SklearnModelsConfig():
                 return SklearnModels(config_model)
+            case StackingModelsConfig():
+                return StackingModels(config_model)
+            case StackingGPUModelsConfig():
+                return StackingGPUModels(config_model)
             case _:
                 raise ValueError(f"Unknown model config: {config_model}")
 

@@ -20,6 +20,8 @@ class ModelsConfig(BaseModel):
             ModelTypeEnum.KNN,
             ModelTypeEnum.NAIVE_BAYES,
             ModelTypeEnum.SVM,
+            ModelTypeEnum.STACKING,
+            ModelTypeEnum.STACKING_GPU,
         }:
             raise NotImplementedError("model_type not implemented yet.")
         elif v is None:
